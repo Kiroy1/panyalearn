@@ -1,0 +1,1046 @@
+
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Japanese Learning</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link rel="stylesheet" href="ikan.css">
+</head>
+
+<body>
+
+<div id="authView" class="wrap">
+<div class="auth panel">
+<div class="brand">日本語 <span>Japanese Learning</span></div>
+<p class="muted">Belajar bahasa Jepang dari kosakata hingga percakapan.</p>
+<div class="tabs">
+<button id="loginTab">Masuk</button>
+<button id="registerTab" class="secondary">Daftar</button>
+</div>
+<form id="authForm">
+<label>Email</label>
+<input id="email" type="email" required autocomplete="email">
+<label>Password</label>
+<input id="password" type="password" required minlength="6">
+<div id="nameField" class="hidden">
+<label>Nama tampilan</label>
+<input id="displayName">
+</div>
+<button id="authSubmit" style="width:100%;margin-top:15px">Masuk</button>
+</form>
+<div id="authMsg" class="status muted"></div>
+</div>
+</div>
+
+<div id="appView" class="hidden">
+<header class="wrap top">
+<div>
+<div class="brand">日本語 <span>Japanese Learning</span></div>
+<div id="welcome" class="muted small"></div>
+</div>
+<button id="logoutBtn" class="ghost">Keluar</button>
+</header>
+<main class="wrap layout">
+<aside class="panel nav" id="nav">
+<button data-page="home">🏠 Beranda</button>
+<button data-page="lessons">📚 Pelajaran</button>
+<button data-page="vocabulary">あ Kosakata</button>
+<button data-page="flashcards">📁 Flashcard</button>
+<button data-page="review">🔁 Review Flash</button>
+<button data-page="grammar">文 Tata bahasa</button>
+<button data-page="quiz">✍️ Kuis</button>
+<button data-page="saved">★ Favorit & Catatan</button>
+<button data-page="admin" id="adminNav" class="hidden">⚙️ Admin</button>
+</aside>
+<section id="page"></section>
+</main>
+</div>
+
+<div id="modal" class="modal hidden">
+<div class="modalbox">
+<div class="row">
+<h3 id="modalTitle"></h3>
+<button id="closeModal" class="ghost" type="button">✕</button>
+</div>
+<div id="modalBody"></div>
+</div>
+</div>
+
+<script>
+(()=>{
+'use strict';
+
+const SUPABASE_URL='https://tjmkmjfstcyvldjnnxii.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_0NrG-h5y2R3zQ-vTqEj-Uw_28mwc4cL';
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let user=null,profile=null,authMode='login',page='home';
+let data={categories:[],lessons:[],vocabulary:[],flashcards:[],grammar:[],quizzes:[],progress:[],reviews:[],favorites:[],notes:[],streak:null,answers:[],folders:[]};
+let cardIndex=0,retryIndex=0,reviewMode='due',showBack=false,activeFolderId=null,reviewFolderId=null;
+
+const admin=()=>profile?.role==='admin';
+
+function status(id,s){$(id).textContent=s||''}
+function modal(title,html){
+ $('modalTitle').textContent=title;
+ $('modalBody').innerHTML=html;
+ $('modal').classList.remove('hidden');
+}
+function closeModal(){$('modal').classList.add('hidden')}
+
+$('closeModal').onclick=closeModal;
+$('modal').addEventListener('click',e=>{if(e.target===$('modal'))closeModal()});
+
+function setAuthMode(m){
+ authMode=m;
+ $('loginTab').className=m==='login'?'':'secondary';
+ $('registerTab').className=m==='register'?'':'secondary';
+ $('nameField').classList.toggle('hidden',m!=='register');
+ $('authSubmit').textContent=m==='login'?'Masuk':'Buat akun';
+ status('authMsg','');
+}
+$('loginTab').onclick=()=>setAuthMode('login');
+$('registerTab').onclick=()=>setAuthMode('register');
+
+$('authForm').onsubmit=async e=>{
+ e.preventDefault();
+ status('authMsg','Memproses...');
+ let email=$('email').value.trim(),password=$('password').value;
+ let r;
+ if(authMode==='register')
+  r=await db.auth.signUp({email,password,options:{data:{display_name:$('displayName').value.trim()}}});
+ else
+  r=await db.auth.signInWithPassword({email,password});
+ if(r.error){status('authMsg',r.error.message);return}
+ if(authMode==='register'&&!r.data.session){
+  status('authMsg','Pendaftaran berhasil. Periksa email untuk konfirmasi, lalu masuk.');
+  return;
+ }
+ if(r.data.user)await boot(r.data.user);
+};
+
+$('logoutBtn').onclick=async()=>{
+ await db.auth.signOut();
+ user=null;profile=null;
+ $('appView').classList.add('hidden');
+ $('authView').classList.remove('hidden');
+};
+
+async function boot(u){
+ user=u;
+ const p=await db.from('profiles').select('id,username,display_name,role,avatar_url').eq('id',u.id).maybeSingle();
+ if(p.error){
+  $('authView').classList.remove('hidden');
+  status('authMsg','Gagal membaca profil: '+p.error.message);
+  return;
+ }
+ profile=p.data||{display_name:u.email,role:'user'};
+ $('authView').classList.add('hidden');
+ $('appView').classList.remove('hidden');
+ $('welcome').textContent=(profile.display_name||u.email)+(admin()?' · Admin':'');
+ $('adminNav').classList.toggle('hidden',!admin());
+ await loadData();
+ if(data.folders.length===0){
+  const names=['A. Kasual','B. Formal','C. Nonformal'];
+  const made=await db.from('flashcard_folders').insert(names.map((name,i)=>({user_id:user.id,name,sort_order:i})));
+  if(!made.error)await loadData();
+ }
+ render();
+}
+
+async function get(table,query){
+ let r=await query;
+ if(r.error)console.warn(table,r.error.message);
+ return r.data||[];
+}
+
+async function loadData(){
+ const uid=user.id;
+ const [categories,lessons,vocabulary,flashcards,grammar,quizzes,progress,reviews,favorites,notes,streak,answers,folders]=await Promise.all([
+  get('categories',db.from('categories').select('*').order('sort_order')),
+  get('lessons',db.from('lessons').select('*').order('sort_order')),
+  get('vocabulary',db.from('vocabulary').select('*').order('id',{ascending:false})),
+  get('flashcards',db.from('flashcards').select('*').eq('user_id',uid).order('id',{ascending:false})),
+  get('grammar',db.from('grammar').select('*').order('id',{ascending:false})),
+  get('quizzes',db.from('quizzes').select('*,quiz_options(*)').order('sort_order')),
+  get('user_progress',db.from('user_progress').select('*').eq('user_id',uid)),
+  get('review_history',db.from('review_history').select('*').eq('user_id',uid).order('reviewed_at',{ascending:false})),
+  get('favorites',db.from('favorites').select('*').eq('user_id',uid)),
+  get('user_notes',db.from('user_notes').select('*').eq('user_id',uid).order('created_at',{ascending:false})),
+  get('user_streaks',db.from('user_streaks').select('*').eq('user_id',uid).maybeSingle()),
+  get('user_answers',db.from('user_answers').select('*').eq('user_id',uid)),
+  get('flashcard_folders',db.from('flashcard_folders').select('*').eq('user_id',uid).order('sort_order'))
+ ]);
+ Object.assign(data,{categories,lessons,vocabulary,flashcards,grammar,quizzes,progress,reviews,favorites,notes,streak,answers,folders});
+ if(cardIndex>=flashcards.length)cardIndex=Math.max(0,flashcards.length-1);
+}
+
+function nav(){
+ document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
+}
+
+function render(){
+ nav();
+ let html=page==='home'?homePage():
+ page==='lessons'?lessonPage():
+ page==='vocabulary'?vocabPage():
+ page==='flashcards'?(activeFolderId?folderDetailPage():flashPage()):
+ page==='review'?reviewPage():
+ page==='grammar'?grammarPage():
+ page==='quiz'?quizPage():
+ page==='saved'?savedPage():
+ page==='admin'&&admin()?adminPage():
+ '<div class="panel">Akses admin diperlukan.</div>';
+ $('page').innerHTML=html;
+ bind();
+}
+
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{
+ page=b.dataset.page;
+ if(page==='review'){reviewFolderId=null;reviewMode='due';cardIndex=0;retryIndex=0;showBack=false;}
+ render();
+});
+
+function homePage(){
+ let completed=data.progress.filter(x=>x.status==='completed').length;
+ return `<div class="panel">
+ <h2 class="title">Beranda belajar 🇯🇵</h2>
+ <p class="muted">Selamat belajar, ${esc(profile.display_name||user.email)}.</p>
+ <div class="stats">
+ <div class="stat"><span class="muted small">Pelajaran</span><b>${data.lessons.length}</b></div>
+ <div class="stat"><span class="muted small">Kosakata</span><b>${data.vocabulary.length}</b></div>
+ <div class="stat"><span class="muted small">Flashcard</span><b>${data.flashcards.length}</b></div>
+ <div class="stat"><span class="muted small">Selesai</span><b>${completed}</b></div>
+ </div>
+ <div class="item"><b>Streak belajar: ${data.streak?.current_streak||0} hari</b>
+ <p class="muted small">Rekor terpanjang: ${data.streak?.longest_streak||0} hari</p></div>
+ <div class="actions">
+ <button data-jump="lessons">Lanjutkan pelajaran</button>
+ <button class="secondary" data-jump="flashcards">Review flashcard</button>
+ </div></div>`;
+}
+
+function lessonPage(){
+ return `<div class="panel">
+ <div class="row wraprow"><h2 class="title">Pelajaran</h2>${admin()?'<button id="newLesson">+ Pelajaran</button>':''}</div>
+ ${data.lessons.length?data.lessons.map(l=>{
+  let p=data.progress.find(x=>x.lesson_id===l.id);
+  return `<article class="item">
+  <div class="row wraprow"><h3>${esc(l.title)}</h3><span class="badge">${esc(l.level||'Materi')}</span></div>
+  <p>${esc(l.description||'')}</p>
+  <div class="progress"><span style="width:${p?.progress_percent||0}%"></span></div>
+  <p class="small muted">${p?.progress_percent||0}% · ${esc(p?.status||'not_started')}</p>
+  <div class="actions">
+  <button data-progress="${l.id}">Tandai selesai</button>
+  ${isFav('lesson_id',l.id)?'<span class="badge">★ Favorit</span>':`<button class="ghost" data-fav-lesson="${l.id}">☆ Favorit</button>`}
+  ${admin()?`<button class="ghost" data-edit-lesson="${l.id}">Edit</button><button class="danger" data-del="lessons:${l.id}">Hapus</button>`:''}
+  </div></article>`;
+ }).join(''):'<div class="empty">Belum ada pelajaran yang dapat ditampilkan.</div>'}
+ </div>`;
+}
+
+function vocabPage(){
+ return `<div class="panel">
+ <div class="row wraprow"><h2 class="title">Kosakata</h2>${admin()?'<button id="newWord">+ Kosakata</button>':''}</div>
+ <input id="searchWord" placeholder="Cari kata Jepang, bacaan, atau arti...">
+ <div id="wordResults">${wordList(data.vocabulary)}</div>
+ </div>`;
+}
+
+function wordList(list){
+ return list.length?list.map(w=>`<article class="item">
+ <div class="jp">${esc(w.japanese)}</div>
+ <div class="muted">${esc(w.reading||'')}</div>
+ <b>${esc(w.meaning)}</b>
+ ${w.example_japanese?`<p>${esc(w.example_japanese)}<br><span class="muted">${esc(w.example_meaning||'')}</span></p>`:''}
+ <div class="actions">
+ <button data-card-from="${w.id}">+ Buat flashcard</button>
+ ${isFav('vocabulary_id',w.id)?'<span class="badge">★ Favorit</span>':`<button class="ghost" data-fav-word="${w.id}">☆ Favorit</button>`}
+ <button class="ghost" data-note-word="${w.id}">Catatan</button>
+ ${admin()?`<button class="ghost" data-edit-word="${w.id}">Edit</button><button class="danger" data-del="vocabulary:${w.id}">Hapus</button>`:''}
+ </div></article>`).join(''):'<div class="empty">Kosakata belum tersedia.</div>';
+}
+
+function isFav(k,id){
+ return data.favorites.some(f=>String(f[k])===String(id));
+}
+
+function flashPage(){
+ const count=id=>data.flashcards.filter(c=>String(c.folder_id)===String(id)).length;
+ return `<div class="panel">
+ <div class="row wraprow">
+ <div><h2 class="title">📁 Flashcard</h2><p class="muted small">Kelompokkan kartu berdasarkan jenis atau topik.</p></div>
+ <button id="newFolder">+ Tambah folder</button>
+ </div>
+ ${data.folders.length?data.folders.map(f=>`<article class="item">
+ <div class="row wraprow">
+ <div><h3>📁 ${esc(f.name)}</h3><span class="muted small">${count(f.id)} flashcard</span></div>
+ <div class="actions">
+ <button data-open-folder="${f.id}">Buka folder</button>
+ <button class="ghost" data-edit-folder="${f.id}">Ubah nama</button>
+ <button class="danger" data-delete-folder="${f.id}">Hapus folder</button>
+ </div></div></article>`).join(''):'<div class="empty">Belum ada folder.</div>'}
+ </div>`;
+}
+
+function folderDetailPage(){
+ const folder=data.folders.find(f=>String(f.id)===String(activeFolderId));
+ if(!folder){activeFolderId=null;return flashPage()}
+ const cards=data.flashcards.filter(c=>String(c.folder_id)===String(folder.id));
+ return `<div class="panel">
+ <div class="row wraprow">
+ <div><button class="ghost" id="backFolders">← Semua folder</button>
+ <h2 class="title" style="margin-top:12px">📁 ${esc(folder.name)}</h2>
+ <span class="muted small">${cards.length} flashcard</span></div>
+ <div class="actions">
+ <button id="newCard">+ Tambah kartu</button>
+ <button class="secondary" id="importCards">⬆ Import CSV</button>
+ <button id="studyFolder">Mulai belajar</button>
+ </div></div>
+ ${cards.length?cards.map(c=>`<article class="item">
+ <div class="jp">${esc(c.front)}</div>
+ ${c.reading?`<div class="muted">${esc(c.reading)}</div>`:''}
+ <b>${esc(c.back)}</b>
+ ${c.example?`<p class="muted small">${esc(c.example)}</p>`:''}
+ <div class="actions">
+ <button class="ghost" data-edit-card="${c.id}">Edit</button>
+ <button class="danger" data-del="flashcards:${c.id}">Hapus</button>
+ </div></article>`).join(''):'<div class="empty">Folder ini masih kosong. Tambahkan kartu atau import CSV.</div>'}
+ </div>`;
+}
+
+function latestReview(card){
+ return data.reviews.find(r=>String(r.flashcard_id)===String(card.id));
+}
+
+function dueReviewCards(){
+ return data.flashcards.filter(card=>
+  (!reviewFolderId||String(card.folder_id)===String(reviewFolderId))&&
+  (()=>{
+   const h=latestReview(card);
+   return !h||!h.next_review_at||new Date(h.next_review_at)<=new Date();
+  })()
+ );
+}
+
+function retryReviewCards(){
+ return data.flashcards.filter(card=>
+  (!reviewFolderId||String(card.folder_id)===String(reviewFolderId))&&
+  latestReview(card)?.rating==='again'
+ );
+}
+
+function activeReviewCards(){
+ return reviewMode==='retry'?retryReviewCards():dueReviewCards();
+}
+
+function reviewPage(){
+ const due=dueReviewCards(),retry=retryReviewCards();
+ const active=activeReviewCards();
+ const index=reviewMode==='retry'?retryIndex:cardIndex;
+ const c=active[index];
+ const history=c?data.reviews.filter(r=>String(r.flashcard_id)===String(c.id)):[];
+ const last=history[0];
+ const originalNumber=c?data.flashcards.findIndex(x=>String(x.id)===String(c.id))+1:0;
+ return `<div class="panel">
+ <div class="row wraprow"><div><h2 class="title">🔁 Review Flash</h2>
+ <span class="muted small">${due.length} kartu terjadwal · ${retry.length} kartu perlu diulangi · ${data.reviews.length} catatan review</span></div></div>
+ <div class="item">
+ <div class="row wraprow"><h3>Review Terjadwal</h3><span class="badge">${due.length} kartu</span></div>
+ ${reviewMode==='due'&&c?`<div class="card flash"><div>
+ <span class="badge">Kartu #${originalNumber} · ${showBack?'Jawaban':'Pertanyaan'}</span>
+ <div class="jp" style="margin:18px 0">${esc(showBack?c.back:c.front)}</div>
+ ${showBack&&c.reading?`<div>${esc(c.reading)}</div>`:''}
+ ${showBack&&c.example?`<p class="muted">${esc(c.example)}</p>`:''}
+ </div></div>
+ <p class="muted small">${esc(data.folders.find(f=>String(f.id)===String(c.folder_id))?.name||'Tanpa folder')} · ${last?'Review terakhir: '+(last.rating==='again'?'Ulangi':'Ingat'):'Belum pernah direview'}</p>
+ <button id="flip" class="secondary" style="width:100%">${showBack?'Lihat pertanyaan':'Tampilkan jawaban'}</button>
+ <div class="row" style="margin-top:10px">
+ <button class="ghost" id="prev">Sebelumnya</button><span class="small">${cardIndex+1}/${due.length}</span><button class="ghost" id="next">Berikutnya</button>
+ </div>
+ <div class="actions"><button class="danger" data-rate="again">🔁 Ulangi</button><button class="good" data-rate="good">✓ Ingat</button></div>`:
+ `<div class="empty">${due.length?'Pilih bagian Review Terjadwal untuk mulai.':'Tidak ada kartu yang perlu direview sekarang.'}</div>`}
+ <button class="secondary" id="showDue" ${reviewMode==='due'?'disabled':''}>Buka Review Terjadwal</button>
+ </div>
+ <div class="item">
+ <div class="row wraprow"><h3>Kartu yang Diulangi</h3><span class="badge">${retry.length} kartu</span></div>
+ ${retry.length?retry.map(card=>{
+  const number=data.flashcards.findIndex(x=>String(x.id)===String(card.id))+1;
+  return `<button class="ghost" data-retry-card="${esc(card.id)}" style="width:100%;text-align:left;margin:4px 0">${number}. ${esc(card.front)} <span class="muted">→ ${esc(card.back)}</span></button>`;
+ }).join(''):'<div class="empty">Belum ada kartu yang ditandai Ulangi.</div>'}
+ ${reviewMode==='retry'&&c?`<div class="card flash" style="margin-top:12px"><span class="badge">Kartu #${originalNumber} · ${showBack?'Jawaban':'Pertanyaan'}</span>
+ <div class="jp" style="margin:18px 0">${esc(showBack?c.back:c.front)}</div>
+ ${showBack&&c.reading?`<div>${esc(c.reading)}</div>`:''}${showBack&&c.example?`<p class="muted">${esc(c.example)}</p>`:''}</div>
+ <p class="muted small">${esc(data.folders.find(f=>String(f.id)===String(c.folder_id))?.name||'Tanpa folder')} · ${last?'Review terakhir: '+(last.rating==='again'?'Ulangi':'Ingat'):'Belum pernah direview'}</p>
+ <button id="flip" class="secondary" style="width:100%">${showBack?'Lihat pertanyaan':'Tampilkan jawaban'}</button>
+ <div class="row" style="margin-top:10px"><button class="ghost" id="prev">Sebelumnya</button><span class="small">${retryIndex+1}/${retry.length}</span><button class="ghost" id="next">Berikutnya</button></div>
+ <div class="actions"><button class="danger" data-rate="again">🔁 Ulangi</button><button class="good" data-rate="good">✓ Ingat</button></div>`:''}
+ </div>
+ </div>`;
+}
+
+function grammarPage(){
+ return `<div class="panel">
+ <div class="row wraprow"><h2 class="title">Tata bahasa</h2>${admin()?'<button id="newGrammar">+ Pola</button>':''}</div>
+ ${data.grammar.length?data.grammar.map(g=>`<article class="item">
+ <h3>${esc(g.title)}</h3>
+ <div class="jp">${esc(g.pattern)}</div>
+ <p>${esc(g.explanation)}</p>
+ ${g.example_japanese?`<p>${esc(g.example_japanese)}<br><span class="muted">${esc(g.example_reading||'')} · ${esc(g.example_meaning||'')}</span></p>`:''}
+ ${admin()?`<button class="danger" data-del="grammar:${g.id}">Hapus</button>`:''}
+ </article>`).join(''):'<div class="empty">Materi tata bahasa belum tersedia.</div>'}
+ </div>`;
+}
+
+function quizPage(){
+ return `<div class="panel">
+ <h2 class="title">Kuis</h2>
+ ${data.quizzes.length?data.quizzes.map((q,i)=>`<article class="item">
+ <b>${i+1}. ${esc(q.question)}</b>
+ <div class="stack" style="margin-top:10px">
+ ${(q.quiz_options||[]).sort((a,b)=>a.sort_order-b.sort_order).map(o=>`<button class="ghost" data-answer="${q.id}:${o.id}">${esc(o.option_text)}</button>`).join('')}
+ </div>
+ <div id="qmsg${q.id}" class="status muted"></div>
+ ${q.explanation?`<p class="small muted">${esc(q.explanation)}</p>`:''}
+ </article>`).join(''):'<div class="empty">Belum ada kuis.</div>'}
+ ${admin()?'<button id="newQuiz">+ Tambah kuis</button>':''}
+ </div>`;
+}
+
+function savedPage(){
+ let lessonFav=data.favorites.filter(f=>f.lesson_id);
+ let wordFav=data.favorites.filter(f=>f.vocabulary_id);
+ return `<div class="panel">
+ <h2 class="title">Favorit & Catatan</h2>
+ <h3>Favorit pelajaran</h3>
+ ${lessonFav.map(f=>{
+  let l=data.lessons.find(x=>x.id===f.lesson_id);
+  return l?`<article class="item">${esc(l.title)} <button class="danger" data-unfav="${f.id}">Hapus</button></article>`:'';
+ }).join('')||'<p class="muted">Belum ada.</p>'}
+ <h3>Favorit kosakata</h3>
+ ${wordFav.map(f=>{
+  let w=data.vocabulary.find(x=>x.id===f.vocabulary_id);
+  return w?`<article class="item"><b>${esc(w.japanese)}</b> — ${esc(w.meaning)} <button class="danger" data-unfav="${f.id}">Hapus</button></article>`:'';
+ }).join('')||'<p class="muted">Belum ada.</p>'}
+ <h3>Catatan saya</h3>
+ ${data.notes.map(n=>`<article class="item"><p>${esc(n.note)}</p><div class="actions"><button class="danger" data-del="user_notes:${n.id}">Hapus</button></div></article>`).join('')||'<p class="muted">Belum ada catatan.</p>'}
+ </div>`;
+}
+
+function adminPage(){
+ return `<div class="panel">
+ <h2 class="title">Panel Admin</h2>
+ <p class="muted">Kelola konten pembelajaran.</p>
+ <div class="grid">
+ <button id="newCategory">+ Kategori</button>
+ <button id="newLesson">+ Pelajaran</button>
+ <button id="newWord">+ Kosakata</button>
+ <button id="newGrammar">+ Tata bahasa</button>
+ <button id="newQuiz">+ Kuis</button>
+ </div>
+ <h3>Pengaturan aplikasi</h3>
+ <p class="small muted">Tabel app_settings hanya dapat dikelola admin melalui kebijakan SQL.</p>
+ </div>`;
+}
+
+function bind(){
+ if($('newFolder'))$('newFolder').onclick=()=>folderForm();
+ if($('backFolders'))$('backFolders').onclick=()=>{activeFolderId=null;render()};
+ if($('studyFolder'))$('studyFolder').onclick=()=>{
+  reviewFolderId=activeFolderId;
+  page='review';reviewMode='due';cardIndex=0;retryIndex=0;showBack=false;render();
+ };
+ if($('newCard'))$('newCard').onclick=()=>cardForm();
+ if($('importCards'))$('importCards').onclick=importCardsForm;
+
+ document.querySelectorAll('[data-open-folder]').forEach(b=>b.onclick=()=>{
+  activeFolderId=b.dataset.openFolder;render();
+ });
+ document.querySelectorAll('[data-edit-folder]').forEach(b=>b.onclick=()=>{
+  folderForm(data.folders.find(f=>String(f.id)===b.dataset.editFolder));
+ });
+ document.querySelectorAll('[data-delete-folder]').forEach(b=>b.onclick=async()=>{
+  let id=b.dataset.deleteFolder;
+  let n=data.flashcards.filter(c=>String(c.folder_id)===String(id)).length;
+  if(!confirm(n?`Folder berisi ${n} kartu. Hapus folder dan semua kartunya?`:'Hapus folder ini?'))return;
+  let r=await db.from('flashcard_folders').delete().eq('id',id);
+  if(r.error){alert(r.error.message);return}
+  activeFolderId=null;await loadData();render();
+ });
+ document.querySelectorAll('[data-edit-card]').forEach(b=>b.onclick=()=>{
+  cardForm(data.flashcards.find(c=>String(c.id)===b.dataset.editCard));
+ });
+ document.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
+  page=b.dataset.jump;
+  if(page==='review'){reviewFolderId=null;reviewMode='due';cardIndex=0;retryIndex=0;showBack=false;}
+  render();
+ });
+ if($('searchWord'))$('searchWord').oninput=e=>{
+  $('wordResults').innerHTML=wordList(data.vocabulary.filter(w=>
+   [w.japanese,w.reading,w.meaning].some(x=>(x||'').toLowerCase().includes(e.target.value.toLowerCase()))
+  ));
+ };
+
+ ['newCategory','newLesson','newWord','newGrammar','newQuiz','newCard'].forEach(id=>{
+  if($(id))$(id).onclick=()=>({
+   newCategory:categoryForm,newLesson:lessonForm,newWord:wordForm,
+   newGrammar:grammarForm,newQuiz:quizForm,newCard:cardForm
+  })[id]();
+ });
+
+ document.querySelectorAll('[data-card-from]').forEach(b=>b.onclick=()=>{
+  let w=data.vocabulary.find(x=>x.id==b.dataset.cardFrom);
+  cardForm(w);
+ });
+ document.querySelectorAll('[data-progress]').forEach(b=>b.onclick=()=>markLesson(+b.dataset.progress));
+ document.querySelectorAll('[data-fav-lesson]').forEach(b=>b.onclick=()=>favorite({lesson_id:+b.dataset.favLesson}));
+ document.querySelectorAll('[data-fav-word]').forEach(b=>b.onclick=()=>favorite({vocabulary_id:+b.dataset.favWord}));
+ document.querySelectorAll('[data-note-word]').forEach(b=>b.onclick=()=>noteForm({vocabulary_id:+b.dataset.noteWord}));
+ document.querySelectorAll('[data-rate]').forEach(b=>b.onclick=()=>rateCard(b.dataset.rate));
+ document.querySelectorAll('[data-retry-card]').forEach(b=>b.onclick=()=>{
+  const list=retryReviewCards();retryIndex=list.findIndex(c=>String(c.id)===String(b.dataset.retryCard));
+  if(retryIndex<0)retryIndex=0;reviewMode='retry';showBack=false;render();
+ });
+ if($('showDue'))$('showDue').onclick=()=>{reviewMode='due';showBack=false;render()};
+ document.querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>answerQuiz(b.dataset.answer));
+ document.querySelectorAll('[data-unfav]').forEach(b=>b.onclick=()=>deleteRow('favorites',b.dataset.unfav));
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
+  let [t,id]=b.dataset.del.split(':');deleteRow(t,id);
+ });
+
+ if($('flip'))$('flip').onclick=()=>{showBack=!showBack;render()};
+ if($('prev'))$('prev').onclick=()=>{
+  let d=activeReviewCards();if(!d.length)return;
+  if(reviewMode==='retry')retryIndex=(retryIndex-1+d.length)%d.length;
+  else cardIndex=(cardIndex-1+d.length)%d.length;
+  showBack=false;render();
+ };
+ if($('next'))$('next').onclick=()=>{
+  let d=activeReviewCards();if(!d.length)return;
+  if(reviewMode==='retry')retryIndex=(retryIndex+1)%d.length;
+  else cardIndex=(cardIndex+1)%d.length;
+  showBack=false;render();
+ };
+
+ document.querySelectorAll('[data-edit-lesson]').forEach(b=>b.onclick=()=>lessonForm(data.lessons.find(x=>x.id==b.dataset.editLesson)));
+ document.querySelectorAll('[data-edit-word]').forEach(b=>b.onclick=()=>wordForm(data.vocabulary.find(x=>x.id==b.dataset.editWord)));
+}
+
+async function save(table,payload,id){
+ let q=id?db.from(table).update(payload).eq('id',id):db.from(table).insert(payload);
+ let r=await q;
+ if(r.error){alert('Gagal menyimpan '+table+': '+r.error.message);return false}
+ closeModal();await loadData();render();return true;
+}
+
+async function deleteRow(table,id){
+ if(!confirm('Hapus data ini?'))return;
+ let r=await db.from(table).delete().eq('id',id);
+ if(r.error){alert('Gagal menghapus: '+r.error.message);return}
+ await loadData();render();
+}
+
+async function markLesson(id){
+ let r=await db.from('user_progress').upsert({
+  user_id:user.id,lesson_id:id,status:'completed',progress_percent:100,
+  updated_at:new Date().toISOString()
+ },{onConflict:'user_id,lesson_id'});
+ if(r.error){alert(r.error.message);return}
+ await updateStreak();await loadData();render();
+}
+
+async function updateStreak(){
+ let today=new Date().toISOString().slice(0,10),s=data.streak||{};
+ let yesterday=new Date(Date.now()-86400000).toISOString().slice(0,10);
+ let current=s.last_study_date===today?(s.current_streak||1):
+ s.last_study_date===yesterday?(s.current_streak||0)+1:1;
+ let r=await db.from('user_streaks').upsert({
+  user_id:user.id,current_streak:current,
+  longest_streak:Math.max(s.longest_streak||0,current),
+  last_study_date:today
+ },{onConflict:'user_id'});
+ if(r.error)console.warn(r.error.message);
+}
+
+async function rateCard(rating){
+ const currentList=activeReviewCards();
+ const currentIndex=reviewMode==='retry'?retryIndex:cardIndex;
+ const c=currentList[currentIndex];
+ if(!c)return;
+ const history=data.reviews.filter(x=>String(x.flashcard_id)===String(c.id));
+ let consecutiveGood=0;
+ for(const item of history){
+  if(item.rating!=='good')break;
+  consecutiveGood++;
+ }
+ let days;
+ if(rating==='again')days=10/1440;
+ else if(consecutiveGood===0)days=1;
+ else if(consecutiveGood===1)days=6;
+ else{
+  let previous=history[0]?.next_review_at&&history[0]?.reviewed_at?
+  (new Date(history[0].next_review_at)-new Date(history[0].reviewed_at))/86400000:6;
+  days=Math.max(1,Math.round(previous*2.5));
+ }
+ const next=new Date(Date.now()+days*86400000).toISOString();
+ const r=await db.from('review_history').insert({
+  user_id:user.id,flashcard_id:c.id,rating,next_review_at:next
+ });
+ if(r.error){alert('Gagal menyimpan review: '+r.error.message);return}
+ await updateStreak();await loadData();showBack=false;
+ if(reviewMode==='retry'){
+  const retry=retryReviewCards();
+  if(retry.length===0){reviewMode='due';retryIndex=0;}
+  else if(retryIndex>=retry.length)retryIndex=0;
+ }else{
+  const due=dueReviewCards();
+  if(cardIndex>=due.length)cardIndex=0;
+ }
+ render();
+}
+
+async function favorite(ref){
+ let exists=data.favorites.find(f=>Object.entries(ref).every(([k,v])=>String(f[k])===String(v)));
+ if(exists){await deleteRow('favorites',exists.id);return}
+ let r=await db.from('favorites').insert({user_id:user.id,...ref});
+ if(r.error){alert(r.error.message);return}
+ await loadData();render();
+}
+
+function noteForm(ref={}){
+ modal('Tambah catatan',`<form id="form">
+ <label>Catatan</label><textarea name="note" required></textarea>
+ <button style="width:100%;margin-top:12px">Simpan catatan</button>
+ </form>`);
+ $('form').onsubmit=async e=>{
+  e.preventDefault();
+  let note=new FormData(e.target).get('note');
+  await save('user_notes',{user_id:user.id,note,...ref});
+ };
+}
+
+async function answerQuiz(pair){
+ let [qid,oid]=pair.split(':').map(Number);
+ let q=data.quizzes.find(x=>x.id===qid);
+ let o=q?.quiz_options.find(x=>x.id===oid);
+ if(!o)return;
+ let r=await db.from('user_answers').insert({
+  user_id:user.id,quiz_id:qid,selected_option_id:oid,is_correct:o.is_correct
+ });
+ if(r.error){alert('Gagal menyimpan jawaban: '+r.error.message);return}
+ let el=$('qmsg'+qid);
+ if(el)el.textContent=(o.is_correct?'Benar!':'Belum tepat.')+(q.explanation?' '+q.explanation:'');
+ await updateStreak();await loadData();
+}
+
+function categoryForm(){
+ modal('Tambah kategori',`<form id="form">
+ <label>Nama kategori</label><input name="name" required>
+ <label>Deskripsi</label><textarea name="description"></textarea>
+ <label>Urutan</label><input name="sort_order" type="number" value="0">
+ <button style="width:100%;margin-top:12px">Simpan</button>
+ </form>`);
+ $('form').onsubmit=async e=>{
+  e.preventDefault();let f=new FormData(e.target);
+  await save('categories',{name:f.get('name'),description:f.get('description'),sort_order:+f.get('sort_order')});
+ };
+}
+
+function lessonForm(l={}){
+ modal(l.id?'Edit pelajaran':'Tambah pelajaran',`<form id="form">
+ <label>Judul</label><input name="title" required value="${esc(l.title||'')}">
+ <label>Deskripsi</label><textarea name="description">${esc(l.description||'')}</textarea>
+ <label>Kategori</label><select name="category_id">
+ <option value="">Tanpa kategori</option>
+ ${data.categories.map(c=>`<option value="${c.id}" ${l.category_id==c.id?'selected':''}>${esc(c.name)}</option>`).join('')}
+ </select>
+ <div class="two">
+ <div><label>Level</label><select name="level">${['N5','N4','N3','N2','N1'].map(x=>`<option ${l.level===x?'selected':''}>${x}</option>`).join('')}</select></div>
+ <div><label>Urutan</label><input name="sort_order" type="number" value="${l.sort_order||0}"></div>
+ </div>
+ <label><input type="checkbox" name="is_published" style="width:auto" ${l.is_published?'checked':''}> Publikasikan</label>
+ <button style="width:100%;margin-top:12px">Simpan</button>
+ </form>`);
+ $('form').onsubmit=async e=>{
+  e.preventDefault();let f=new FormData(e.target);
+  await save('lessons',{
+   title:f.get('title'),description:f.get('description'),
+   category_id:f.get('category_id')?+f.get('category_id'):null,
+   level:f.get('level'),sort_order:+f.get('sort_order'),
+   is_published:f.has('is_published')
+  },l.id);
+ };
+}
+
+function wordForm(w={}){
+ modal(w.id?'Edit kosakata':'Tambah kosakata',`<form id="form">
+ <label>Kata Jepang</label><input name="japanese" required value="${esc(w.japanese||'')}">
+ <label>Bacaan</label><input name="reading" value="${esc(w.reading||'')}">
+ <label>Arti Indonesia</label><input name="meaning" required value="${esc(w.meaning||'')}">
+ <label>Contoh Jepang</label><input name="example_japanese" value="${esc(w.example_japanese||'')}">
+ <label>Bacaan contoh</label><input name="example_reading" value="${esc(w.example_reading||'')}">
+ <label>Arti contoh</label><input name="example_meaning" value="${esc(w.example_meaning||'')}">
+ <label>Jenis kata</label><input name="word_type" value="${esc(w.word_type||'')}">
+ <label>Formal</label>
+ <select name="is_formal">
+ <option value="">Tidak ditentukan</option>
+ <option value="true" ${w.is_formal===true?'selected':''}>Formal</option>
+ <option value="false" ${w.is_formal===false?'selected':''}>Informal</option>
+ </select>
+ <label>Pelajaran</label><select name="lesson_id">
+ <option value="">Tanpa pelajaran</option>
+ ${data.lessons.map(l=>`<option value="${l.id}" ${w.lesson_id==l.id?'selected':''}>${esc(l.title)}</option>`).join('')}
+ </select>
+ <button style="width:100%;margin-top:12px">Simpan</button>
+ </form>`);
+ $('form').onsubmit=async e=>{
+  e.preventDefault();let f=new FormData(e.target);
+  await save('vocabulary',{
+   japanese:f.get('japanese'),reading:f.get('reading')||null,
+   meaning:f.get('meaning'),example_japanese:f.get('example_japanese')||null,
+   example_reading:f.get('example_reading')||null,
+   example_meaning:f.get('example_meaning')||null,
+   word_type:f.get('word_type')||null,
+   is_formal:f.get('is_formal')===''?null:f.get('is_formal')==='true',
+   lesson_id:f.get('lesson_id')?+f.get('lesson_id'):null
+  },w.id);
+ };
+}
+
+function folderForm(f={}){
+ modal(f.id?'Ubah folder':'Buat folder',`<form id="form">
+ <label>Nama folder</label><input name="name" required maxlength="80" value="${esc(f.name||'')}">
+ <button style="width:100%;margin-top:12px">Simpan folder</button>
+ </form>`);
+ $('form').onsubmit=async e=>{
+  e.preventDefault();
+  let name=new FormData(e.target).get('name').trim();
+  if(name)await save('flashcard_folders',{user_id:user.id,name,sort_order:f.sort_order||data.folders.length},f.id);
+ };
+}
+
+/* ==============================
+   CSV IMPORT - BAGIAN DIPERBAIKI
+   ============================== */
+
+function importCardsForm(){
+ modal('Import flashcard dari CSV',`
+ <p class="muted small">
+ Pilih folder tujuan dan CSV hingga 700 kartu.
+ Kolom wajib: <b>front</b> dan <b>back</b>.
+ Kolom tambahan: <b>reading</b>, <b>example</b>, <b>deck_name</b>.
+ </p>
+
+ <label>Folder tujuan</label>
+ <select id="importFolder" required>
+ ${data.folders.map(f=>`
+ <option value="${f.id}" ${String(f.id)===String(activeFolderId)?'selected':''}>
+ ${esc(f.name)}
+ </option>`).join('')}
+ </select>
+
+ <div class="notice">
+ Contoh: front = 日本語, back = bahasa Jepang,
+ reading = にほんご, example = 日本語を勉強しています。,
+ deck_name = N5 Harian.
+ Baris pertama harus berisi nama kolom.
+ </div>
+
+ <button type="button" class="ghost" id="downloadCsvTemplate">
+ Unduh template CSV
+ </button>
+
+ <label for="csvFile">Pilih file CSV</label>
+
+ <label class="file-picker" for="csvFile">
+ <span aria-hidden="true">📂</span>
+ <span>
+ <span id="csvPickerTitle">Klik untuk memilih file</span>
+ <span class="file-picker-name" id="csvFileName">
+ Belum ada file yang dipilih
+ </span>
+ </span>
+ <input
+  id="csvFile"
+  type="file"
+  accept=".csv,text/csv,application/vnd.ms-excel"
+  aria-label="Pilih file CSV"
+ >
+ </label>
+
+ <div id="importStatus" class="status muted" aria-live="polite"></div>
+
+ <button id="startCsvImport" style="width:100%;margin-top:12px" type="button">
+ Import kartu
+ </button>
+ `);
+
+ $('downloadCsvTemplate').onclick=()=>{
+  let csv='front,back,reading,example,deck_name\n"日本語","bahasa Jepang","にほんご","日本語を勉強しています。","N5 Harian"\n';
+  let a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));
+  a.download='template_flashcard_japanese.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+ };
+
+ $('csvFile').addEventListener('change',e=>{
+  const file=e.target.files?.[0];
+
+  $('csvFileName').textContent=file?
+   `${file.name} · ${(file.size/1024).toFixed(1)} KB`:
+   'Belum ada file yang dipilih';
+
+  $('csvPickerTitle').textContent=file?
+   'File berhasil dipilih':
+   'Klik untuk memilih file';
+
+  status('importStatus',file?'File siap diimpor.':'');
+ });
+
+ $('startCsvImport').onclick=runCsvImport;
+}
+
+function parseCsv(text){
+ let rows=[],row=[],field='',quoted=false;
+
+ for(let i=0;i<text.length;i++){
+  let ch=text[i],next=text[i+1];
+
+  if(quoted){
+   if(ch==='"'&&next==='"'){field+='"';i++}
+   else if(ch==='"')quoted=false;
+   else field+=ch;
+  }
+  else if(ch==='"')quoted=true;
+  else if(ch===','){row.push(field);field=''}
+  else if(ch==='\n'){row.push(field);rows.push(row);row=[];field=''}
+  else if(ch!=='\r')field+=ch;
+ }
+
+ if(field.length||row.length){row.push(field);rows.push(row)}
+
+ return rows.filter(r=>r.some(v=>String(v).trim()!==''));
+}
+
+async function runCsvImport(){
+ let file=$('csvFile').files[0];
+
+ if(!file){
+  status('importStatus','Pilih file CSV terlebih dahulu.');
+  return;
+ }
+
+ let raw=await file.text();
+ let rows=parseCsv(raw.replace(/^\ufeff/,''));
+
+ if(rows.length<2){
+  status('importStatus','CSV tidak berisi data kartu.');
+  return;
+ }
+
+ let headers=rows.shift().map(x=>x.trim().toLowerCase());
+ let find=(...names)=>names.map(n=>headers.indexOf(n)).find(i=>i>=0);
+
+ let fi=find('front','japanese','depan','kata_jepang');
+ let bi=find('back','meaning','arti','belakang');
+ let ri=find('reading','bacaan');
+ let ei=find('example','example_japanese','contoh');
+ let di=find('deck_name','deck','kategori');
+
+ if(fi===undefined||bi===undefined){
+  status('importStatus','Kolom front dan back wajib ada. Unduh template untuk melihat format.');
+  return;
+ }
+
+ let folderId=$('importFolder')?.value;
+
+ if(!folderId){
+  status('importStatus','Pilih folder tujuan.');
+  return;
+ }
+
+ let cards=rows.map(r=>({
+  user_id:user.id,
+  folder_id:Number(folderId),
+  front:(r[fi]||'').trim(),
+  back:(r[bi]||'').trim(),
+  reading:ri===undefined?null:(r[ri]||'').trim()||null,
+  example:ei===undefined?null:(r[ei]||'').trim()||null,
+  deck_name:di===undefined?'Kosakata saya':(r[di]||'').trim()||'Kosakata saya'
+ })).filter(c=>c.front&&c.back);
+
+ if(!cards.length){
+  status('importStatus','Tidak ditemukan baris dengan front dan back terisi.');
+  return;
+ }
+
+ if(cards.length>700){
+  status('importStatus',`File berisi ${cards.length} kartu. Maksimal 700 kartu per import.`);
+  return;
+ }
+
+ if(!confirm(`Import ${cards.length} kartu ke akun ini? Kartu yang sudah ada tidak dihapus.`))return;
+
+ let btn=$('startCsvImport');
+ btn.disabled=true;
+ let done=0;
+
+ for(let i=0;i<cards.length;i+=100){
+  let batch=cards.slice(i,i+100);
+  let res=await db.from('flashcards').insert(batch);
+
+  if(res.error){
+   status('importStatus',`Gagal pada batch ${Math.floor(i/100)+1}. ${done} kartu berhasil disimpan. Error: ${res.error.message}`);
+   btn.disabled=false;
+   return;
+  }
+
+  done+=batch.length;
+  status('importStatus',`Mengimpor... ${done}/${cards.length}`);
+ }
+
+ closeModal();
+ await loadData();
+ page='flashcards';
+ render();
+ alert(`${done} flashcard berhasil diimpor.`);
+}
+
+function cardForm(w={}){
+ const current=w.folder_id||activeFolderId||data.folders[0]?.id||'';
+ modal(w.id?'Edit flashcard':'Buat flashcard',`<form id="form">
+ <label>Folder</label>
+ <select name="folder_id" required>
+ ${data.folders.map(f=>`<option value="${f.id}" ${String(f.id)===String(current)?'selected':''}>${esc(f.name)}</option>`).join('')}
+ </select>
+ <label>Depan / Jepang</label><input name="front" required value="${esc(w.front||w.japanese||'')}">
+ <label>Belakang / arti</label><input name="back" required value="${esc(w.back||w.meaning||'')}">
+ <label>Bacaan</label><input name="reading" value="${esc(w.reading||'')}">
+ <label>Contoh</label><textarea name="example">${esc(w.example||w.example_japanese||'')}</textarea>
+ <label>Nama kelompok kecil (opsional)</label><input name="deck_name" value="${esc(w.deck_name||'')}">
+ <button style="width:100%;margin-top:12px">Simpan kartu</button>
+ </form>`);
+
+ $('form').onsubmit=async e=>{
+  e.preventDefault();
+  let f=new FormData(e.target);
+  await save('flashcards',{
+   user_id:user.id,
+   folder_id:Number(f.get('folder_id')),
+   vocabulary_id:w.vocabulary_id||w.id||null,
+   front:f.get('front'),
+   back:f.get('back'),
+   reading:f.get('reading')||null,
+   example:f.get('example')||null,
+   deck_name:f.get('deck_name')||null
+  },w.id);
+ };
+}
+
+function grammarForm(){
+ modal('Tambah tata bahasa',`<form id="form">
+ <label>Judul</label><input name="title" required>
+ <label>Pola</label><input name="pattern" required>
+ <label>Penjelasan</label><textarea name="explanation" required></textarea>
+ <label>Contoh Jepang</label><input name="example_japanese">
+ <label>Bacaan contoh</label><input name="example_reading">
+ <label>Arti contoh</label><input name="example_meaning">
+ <label>Pelajaran</label>
+ <select name="lesson_id">
+ <option value="">Tanpa pelajaran</option>
+ ${data.lessons.map(l=>`<option value="${l.id}">${esc(l.title)}</option>`).join('')}
+ </select>
+ <button style="width:100%;margin-top:12px">Simpan</button>
+ </form>`);
+
+ $('form').onsubmit=async e=>{
+  e.preventDefault();
+  let f=new FormData(e.target);
+  await save('grammar',{
+   title:f.get('title'),
+   pattern:f.get('pattern'),
+   explanation:f.get('explanation'),
+   example_japanese:f.get('example_japanese')||null,
+   example_reading:f.get('example_reading')||null,
+   example_meaning:f.get('example_meaning')||null,
+   lesson_id:f.get('lesson_id')?+f.get('lesson_id'):null
+  });
+ };
+}
+
+function quizForm(){
+ modal('Tambah kuis',`<form id="form">
+ <label>Pelajaran</label>
+ <select name="lesson_id">
+ <option value="">Tanpa pelajaran</option>
+ ${data.lessons.map(l=>`<option value="${l.id}">${esc(l.title)}</option>`).join('')}
+ </select>
+ <label>Pertanyaan</label><textarea name="question" required></textarea>
+ <label>Penjelasan</label><textarea name="explanation"></textarea>
+ <label>Opsi (satu per baris)</label><textarea name="options" required></textarea>
+ <label>Nomor jawaban benar</label><input name="correct" type="number" min="1" value="1" required>
+ <button style="width:100%;margin-top:12px">Simpan</button>
+ </form>`);
+
+ $('form').onsubmit=async e=>{
+  e.preventDefault();
+  let f=new FormData(e.target);
+  let opts=String(f.get('options')).split('\n').map(x=>x.trim()).filter(Boolean);
+  let correct=+f.get('correct');
+
+  if(!opts.length||correct<1||correct>opts.length){
+   alert('Nomor jawaban benar tidak valid.');
+   return;
+  }
+
+  let ins=await db.from('quizzes').insert({
+   lesson_id:f.get('lesson_id')?+f.get('lesson_id'):null,
+   question:f.get('question'),
+   explanation:f.get('explanation')||null
+  }).select().single();
+
+  if(ins.error){alert(ins.error.message);return}
+
+  let rows=opts.map((option_text,i)=>({
+   quiz_id:ins.data.id,
+   option_text,
+   is_correct:i+1===correct,
+   sort_order:i
+  }));
+
+  let r=await db.from('quiz_options').insert(rows);
+  if(r.error){
+   alert('Kuis dibuat, opsi gagal disimpan: '+r.error.message);
+   return;
+  }
+
+  closeModal();
+  await loadData();
+  render();
+ };
+}
+
+(async()=>{
+ let s=await db.auth.getSession();
+ if(s.data.session)await boot(s.data.session.user);
+ else $('authView').classList.remove('hidden');
+
+ db.auth.onAuthStateChange((event,session)=>{
+  if(event==='SIGNED_OUT'){
+   user=null;profile=null;
+   $('appView').classList.add('hidden');
+   $('authView').classList.remove('hidden');
+  }else if(session&&!user)boot(session.user);
+ });
+})();
+
+})();
+</script>
+</body>
+</html>
