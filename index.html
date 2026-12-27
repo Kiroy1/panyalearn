@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Japanese Learning</title>
+<link rel="stylesheet" href="ikan.css">
+</head>
+
+<body>
+
+<div id="authView" class="wrap">
+<div class="auth panel">
+<div class="brand">日本語 <span>Japanese Learning</span></div>
+<p class="muted">Belajar bahasa Jepang dari kosakata hingga percakapan.</p>
+<div class="tabs">
+<button id="loginTab">Masuk</button>
+<button id="registerTab" class="secondary">Daftar</button>
+</div>
+<form id="authForm">
+<label>Email</label>
+<input id="email" type="email" required autocomplete="email">
+<label>Password</label>
+<input id="password" type="password" required minlength="6">
+<div id="nameField" class="hidden">
+<label>Nama tampilan</label>
+<input id="displayName">
+</div>
+<button id="authSubmit" style="width:100%;margin-top:15px">Masuk</button>
+</form>
+<div id="authMsg" class="status muted"></div>
+</div>
+</div>
+
+<div id="appView" class="hidden">
+<header class="wrap top">
+<div>
+<div class="brand">日本語 <span>Japanese Learning</span></div>
+<div id="welcome" class="muted small"></div>
+</div>
+<button id="logoutBtn" class="ghost">Keluar</button>
+</header>
+<main class="wrap layout">
+<aside class="panel nav" id="nav">
+<button data-page="home">🏠 Beranda</button>
+<button data-page="lessons">📚 Pelajaran</button>
+<button data-page="vocabulary">あ Kosakata</button>
+<button data-page="flashcards">📁 Flashcard</button>
+<button data-page="review">🔁 Review Flash</button>
+<button data-page="grammar">文 Tata bahasa</button>
+<button data-page="quiz">✍️ Kuis</button>
+<button data-page="shun">🎬 Video Shun</button>
+<button data-page="saved">★ Favorit & Catatan</button>
+<button data-page="admin" id="adminNav" class="hidden">⚙️ Admin</button>
+</aside>
+<section id="page"></section>
+</main>
+</div>
+
+<div id="modal" class="modal hidden">
+<div class="modalbox">
+<div class="row">
+<h3 id="modalTitle"></h3>
+<button id="closeModal" class="ghost" type="button">✕</button>
+</div>
+<div id="modalBody"></div>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/core.js?v=8"></script>
+<script src="js/home.js?v=8"></script>
+<script src="js/streak.js?v=8"></script>
+<script src="js/lessons.js?v=8"></script>
+<script src="js/vocabulary.js?v=8"></script>
+<script src="js/grammar.js?v=8"></script>
+<script src="js/quiz.js?v=8"></script>
+<script src="js/saved.js?v=8"></script>
+<script src="js/admin.js?v=8"></script>
+<script src="js/flash.js?v=8"></script>
+<script src="js/import.js?v=8"></script>
+<script src="js/shun.js?v=8"></script>
+<script src="js/startup.js?v=8"></script>
+</body>
+</html>
