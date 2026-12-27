@@ -54,7 +54,7 @@ function shunPage(){
    <span class="badge">${esc(l.time)}</span><div class="jp">${esc(l.jp)}</div>
    ${shunShow?`<div class="muted">${esc(l.reading||'')}</div><b>${esc(l.meaning||'')}</b>`:''}
    <div class="actions"><button class="ghost" data-card="${i}">+ Flashcard</button></div></div>`).join('')
-   :'<div class="empty">Subtitle interaktif belum diisi. Pakai tombol CC pada video.</div>'}
+   :'<div class="empty">belum ada duit jadi liat di yt aja langsung cc nya</div>'}
   </div>
   ${admin()?`<h3>Edit subtitle dan info</h3>
    <label>Judul</label><input id="shunTitle" value="${esc(v.title)}">
