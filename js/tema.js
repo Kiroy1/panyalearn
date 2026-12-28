@@ -21,3 +21,8 @@ document.head.appendChild(link);
  document.getElementById('logoutBtn').before(pick);
  apply(saved);
 })();
+/* HP: pindahkan menu ke paling atas */
+if(matchMedia('(max-width:600px)').matches){
+ const menu=document.querySelector('.nav'),atas=document.querySelector('.top');
+ if(menu&&atas)atas.before(menu);
+}
