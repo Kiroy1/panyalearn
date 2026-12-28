@@ -13,7 +13,7 @@ const Maskot = {
     diam: './img/cat.gif',
     senang: './img/cat.gif',
     salah: './img/cat.gif',
-    tidur: './img/cat.gif'
+     tidur: './img/cat-sleep.gif'
   },
 
   // 1. Komentar sesuai data-theme di tema.css (12 kalimat per tema)
@@ -276,13 +276,12 @@ const Maskot = {
     if (lama) lama.remove();
   },
 
-  // Menampilkan gambar maskot sesuai ekspresi
+   // Menampilkan gambar maskot sesuai ekspresi
   renderKarakter(tipe = 'diam') {
     const elKarakter = document.getElementById('maskot-karakter');
     if (!elKarakter) return;
     const src = this.ekspresi[tipe] || this.ekspresi.diam;
-    const zzz = tipe === 'tidur' ? '<span class="maskot-zzz">💤</span>' : '';
-    elKarakter.innerHTML = `<img src="${src}" alt="Maskot" class="maskot-img" draggable="false">${zzz}`;
+    elKarakter.innerHTML = `<img src="${src}" alt="Maskot" class="maskot-img" draggable="false">`;
   },
 
   // Pilih acak dengan riwayat 10 kalimat terakhir (anti-repetitif)
@@ -531,3 +530,48 @@ const Maskot = {
 };
 
 document.addEventListener('DOMContentLoaded', () => Maskot.init());
+/* ===== TOMBOL SEMBUNYIKAN / MUNCULKAN MASKOT ===== */
+(() => {
+  const simpan = v => { try { localStorage.setItem('maskotSembunyi', v) } catch (e) {} };
+  let sembunyi = false;
+  try { sembunyi = localStorage.getItem('maskotSembunyi') === '1' } catch (e) {}
+
+  const munculkan = document.createElement('button');
+  munculkan.type = 'button';
+  munculkan.textContent = '🐱';
+  munculkan.title = 'Munculkan maskot';
+  munculkan.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:4;font-size:22px;padding:8px 12px';
+
+  const atur = v => {
+    sembunyi = v;
+    simpan(v ? '1' : '0');
+    const box = document.getElementById('maskot-box');
+    if (box) box.style.display = v ? 'none' : '';
+    munculkan.style.display = v ? '' : 'none';
+  };
+  munculkan.onclick = () => atur(false);
+
+  // Tambahkan tombol di setiap balon chat
+  const tampilAsli = Maskot.tampil;
+  Maskot.tampil = function (...args) {
+    tampilAsli.apply(this, args);
+    const balon = document.getElementById('maskot-balon');
+    if (!balon) return;
+    let aksi = balon.querySelector('.maskot-aksi');
+    if (!aksi) {
+      aksi = document.createElement('div');
+      aksi.className = 'maskot-aksi';
+      balon.appendChild(aksi);
+    }
+    const tombol = document.createElement('button');
+    tombol.type = 'button';
+    tombol.textContent = '🙈 Sembunyikan';
+    tombol.onclick = e => { e.stopPropagation(); atur(true) };
+    aksi.appendChild(tombol);
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.body.appendChild(munculkan);
+    atur(sembunyi);
+  });
+})();
