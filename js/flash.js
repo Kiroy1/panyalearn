@@ -21,6 +21,7 @@ function flashPage(){
  </div></div></article>`).join(''):'<div class="empty">Belum ada folder.</div>'}
  </div>`;
 }
+<button class="secondary" id="aiGenerateCards">✨ Buat dengan AI</button>
 
 function folderDetailPage(){
  const folder=data.folders.find(f=>String(f.id)===String(activeFolderId));
@@ -207,6 +208,8 @@ function bindFlashcardEvents(){
  if($('reviewFolder'))$('reviewFolder').onchange=e=>{
   reviewFolderId=e.target.value||null;
   cardIndex=0;retryIndex=0;allReviewIndex=0;showBack=false;render();
+  if($('aiGenerateCards'))
+ $('aiGenerateCards').onclick=openAiFlashcard;
  };
  if($('newFolder'))$('newFolder').onclick=()=>folderForm();
  if($('backFolders'))$('backFolders').onclick=()=>{activeFolderId=null;render()};
@@ -249,4 +252,32 @@ function bindFlashcardEvents(){
  };
  if($('prev'))$('prev').onclick=()=>geser(-1);
  if($('next'))$('next').onclick=()=>geser(1);
+}
+function openAiFlashcard(){
+ const prompt=`Buatkan 700 flashcard bahasa Jepang.
+
+Tanyakan terlebih dahulu topik yang ingin dipelajari.
+
+Setelah topik diberikan, buat tepat 700 kartu dalam format CSV.
+
+Kolom wajib:
+front,back,reading,example,deck_name
+
+Ketentuan:
+- front: kosakata atau kalimat Jepang.
+- back: arti bahasa Indonesia.
+- reading: bacaan hiragana.
+- example: contoh kalimat bahasa Jepang.
+- deck_name: nama kategori.
+- Jangan mengulang kartu.
+- CSV harus valid dan kompatibel dengan Import CSV PanyaLearn.
+- Jangan gunakan Markdown atau code fence.
+- Sertakan header CSV.
+
+Berikan hasil CSV secara bertahap jika terlalu panjang.`;
+
+ window.open(
+  'https://chatgpt.com/?q='+encodeURIComponent(prompt),
+  '_blank'
+ );
 }
